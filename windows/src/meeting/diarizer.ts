@@ -10,6 +10,7 @@ import { existsSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { downloadFile, extractTarBz2, type OnProgress } from '../asr/download';
 import { loadSherpa } from '../asr/engine';
+import { MIRROR, sources } from '../asr/models';
 import type { Turn } from './types';
 
 const SEG_BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/';
@@ -19,6 +20,7 @@ export const DIARIZATION = {
   segmentation: {
     label: 'pyannote segmentation-3.0 (sherpa-onnx)',
     url: SEG_BASE + 'sherpa-onnx-pyannote-segmentation-3-0.tar.bz2',
+    mirror: MIRROR + 'sherpa-onnx-pyannote-segmentation-3-0.tar.bz2',
     archive: 'sherpa-onnx-pyannote-segmentation-3-0.tar.bz2',
     dir: 'sherpa-onnx-pyannote-segmentation-3-0',
     file: 'model.onnx',
@@ -30,6 +32,7 @@ export const DIARIZATION = {
   embedding: {
     label: 'NVIDIA NeMo TitaNet small (sherpa-onnx)',
     url: EMB_BASE + 'nemo_en_titanet_small.onnx',
+    mirror: MIRROR + 'nemo_en_titanet_small.onnx',
     file: 'nemo_en_titanet_small.onnx',
     size: 40257283,
     // from the release's checksum.txt
@@ -57,12 +60,12 @@ export async function ensureDiarizationModels(root: string, onProgress?: OnProgr
   const S = DIARIZATION.segmentation, E = DIARIZATION.embedding;
   const total = S.size + E.size;
   if (!existsSync(f.embedding)) {
-    await downloadFile(E.url, f.embedding, { sha256: E.sha256, size: E.size, signal,
+    await downloadFile(sources(E), f.embedding, { sha256: E.sha256, size: E.size, signal,
       onProgress: (p) => onProgress?.({ ...p, total, received: p.received }) });
   }
   if (!existsSync(f.segmentation)) {
     const archive = path.join(root, 'downloads', S.archive);
-    if (!existsSync(archive)) await downloadFile(S.url, archive, { sha256: S.sha256, size: S.size, signal,
+    if (!existsSync(archive)) await downloadFile(sources(S), archive, { sha256: S.sha256, size: S.size, signal,
       onProgress: (p) => onProgress?.({ ...p, total, received: E.size + p.received }) });
     onProgress?.({ phase: 'extract', received: total, total, bytesPerSec: 0 });
     const tmp = path.join(root, `.extract-seg-${process.pid}`);

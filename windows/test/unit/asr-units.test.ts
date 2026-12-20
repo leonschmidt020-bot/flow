@@ -50,7 +50,11 @@ describe('WAV', () => {
 
 describe('model manifest', () => {
   it('official sherpa-onnx release assets with checksums', () => {
-    for (const m of Object.values(MODELS)) expect(m.url).toMatch(/^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\//);
+    for (const m of [...Object.values(MODELS), VAD]) {
+      expect(m.url).toMatch(/^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\//);
+      // own mirror first, same file name as upstream
+      expect(m.mirror).toBe('https://github.com/leonschmidt020-bot/flow/releases/download/asr-models/' + m.url.split('/').pop());
+    }
     expect(MODELS['parakeet-v3'].sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(VAD.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -120,5 +124,26 @@ describe('downloader', () => {
       .rejects.toBeInstanceOf(ChecksumError);
     expect(existsSync(dest)).toBe(false);
     expect(existsSync(dest + '.part')).toBe(false);
+  });
+
+  it('mirror first; a wrong file there is not downloaded again, upstream delivers', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'flow-dl-'));
+    const dest = path.join(dir, 'model.bin');
+    const good = fakeFetch(data);
+    const wrong = fakeFetch(Buffer.concat([data, Buffer.alloc(1000)])); // upstream replaced: bigger file
+    const seen: string[] = [];
+    const f = ((url: string, init?: RequestInit) => { seen.push(url); return (url.includes('mirror') ? wrong : good).f(url, init); }) as unknown as typeof fetch;
+    await downloadFile(['https://mirror.invalid/model.bin', 'https://upstream.invalid/model.bin'], dest, { sha256: sha, size: data.length, fetchImpl: f, retries: 4 });
+    expect(readFileSync(dest).equals(data)).toBe(true);
+    expect(seen).toEqual(['https://mirror.invalid/model.bin', 'https://upstream.invalid/model.bin']);
+  });
+
+  it('mirror unreachable → upstream', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'flow-dl-'));
+    const dest = path.join(dir, 'model.bin');
+    const good = fakeFetch(data);
+    const f = ((url: string, init?: RequestInit) => url.includes('mirror') ? Promise.resolve(new Response('nope', { status: 404 })) : good.f(url, init)) as unknown as typeof fetch;
+    await downloadFile(['https://mirror.invalid/model.bin', 'https://upstream.invalid/model.bin'], dest, { sha256: sha, size: data.length, fetchImpl: f, retries: 0 });
+    expect(readFileSync(dest).equals(data)).toBe(true);
   });
 });

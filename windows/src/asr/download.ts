@@ -4,7 +4,7 @@ import { createReadStream, existsSync, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
-import { MODELS, VAD, type ArchiveModel, type ModelId } from './models';
+import { MODELS, VAD, sources, type ArchiveModel, type ModelId } from './models';
 
 export interface Progress { phase: 'download' | 'verify' | 'extract' | 'done'; received: number; total: number; bytesPerSec: number }
 export type OnProgress = (p: Progress) => void;
@@ -26,10 +26,27 @@ export async function sha256File(file: string): Promise<string> {
 }
 
 /**
+ * Downloads to `dest` from the first source that delivers the right file (a list = mirror first, then upstream).
+ * A wrong file (checksum mismatch) moves on to the next source right away instead of downloading it again.
+ */
+export async function downloadFile(url: string | string[], dest: string, o: DownloadOptions): Promise<void> {
+  const urls = Array.isArray(url) ? url : [url];
+  let lastErr: unknown;
+  for (const u of urls) {
+    try { return await downloadOne(u, dest, o); } catch (e) {
+      lastErr = e;
+      if (o.signal?.aborted) throw e;
+      await fsp.rm(dest + '.part', { force: true }); // never resume one source's bytes from another
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+/**
  * Downloads `url` to `dest`. Partial data lives in `dest + '.part'` and is resumed with an HTTP Range request.
  * The file only appears at `dest` after size + sha256 check passed.
  */
-export async function downloadFile(url: string, dest: string, o: DownloadOptions): Promise<void> {
+async function downloadOne(url: string, dest: string, o: DownloadOptions): Promise<void> {
   const part = dest + '.part';
   const f = o.fetchImpl ?? fetch;
   await fsp.mkdir(path.dirname(dest), { recursive: true });
@@ -73,6 +90,7 @@ export async function downloadFile(url: string, dest: string, o: DownloadOptions
         o.onProgress?.({ phase: 'download', received, total, bytesPerSec: rate });
       }
       const size = (await fsp.stat(part)).size;
+      if (o.size && size > o.size) { await fsp.rm(part, { force: true }); throw new ChecksumError(`wrong file size for ${path.basename(dest)} (${size}/${o.size} bytes)`); }
       if (o.size && size !== o.size) throw new Error(`incomplete download (${size}/${o.size} bytes)`);
       if (o.sha256) {
         o.onProgress?.({ phase: 'verify', received: size, total: size, bytesPerSec: 0 });
@@ -87,6 +105,7 @@ export async function downloadFile(url: string, dest: string, o: DownloadOptions
     } catch (e) {
       lastErr = e;
       if (o.signal?.aborted) throw e;
+      if (e instanceof ChecksumError) break; // this source serves a different file – retrying won't help
       if (attempt < retries) await new Promise((r) => setTimeout(r, Math.min(15000, 1000 * 2 ** attempt)));
     }
   }
@@ -135,12 +154,12 @@ export async function ensureModel(root: string, id: ModelId, onProgress?: OnProg
   const m = MODELS[id];
   await fsp.mkdir(root, { recursive: true });
   if (!existsSync(vadPath(root))) {
-    await downloadFile(VAD.url, vadPath(root), { sha256: VAD.sha256, size: VAD.size, signal });
+    await downloadFile(sources(VAD), vadPath(root), { sha256: VAD.sha256, size: VAD.size, signal });
   }
   if (isModelReady(root, id)) { onProgress?.({ phase: 'done', received: m.size, total: m.size, bytesPerSec: 0 }); return; }
   const dl = path.join(root, 'downloads');
   const archive = path.join(dl, m.archive);
-  if (!existsSync(archive)) await downloadFile(m.url, archive, { sha256: m.sha256, size: m.size, onProgress, signal });
+  if (!existsSync(archive)) await downloadFile(sources(m), archive, { sha256: m.sha256, size: m.size, onProgress, signal });
   onProgress?.({ phase: 'extract', received: m.size, total: m.size, bytesPerSec: 0 });
   const tmp = path.join(root, `.extract-${id}-${process.pid}`);
   await fsp.rm(tmp, { recursive: true, force: true });

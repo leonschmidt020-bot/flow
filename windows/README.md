@@ -269,3 +269,7 @@ where electron-updater picks it up.
 Flow: MIT. Third-party: sherpa-onnx (Apache-2.0), NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0, downloaded at runtime), pyannote segmentation-3.0
 (MIT, downloaded at runtime), NVIDIA NeMo TitaNet-small (CC-BY-4.0, downloaded at runtime), OpenAI Whisper (MIT),
 Silero VAD (MIT), uiohook-napi (MIT), koffi (MIT), Electron (MIT), Instrument Serif font (SIL OFL 1.1, `resources/fonts/OFL.txt`).
+
+Models are downloaded at runtime from this repo's release [„asr-models“](https://github.com/leonschmidt020-bot/flow/releases/tag/asr-models)
+(unchanged copies of the sherpa-onnx assets, with sources and licenses), and from upstream sherpa-onnx only if that fails.
+Size + sha256 are checked on every download (`src/asr/models.ts`). Upstream replaces assets now and then; the mirror does not.

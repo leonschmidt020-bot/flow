@@ -28,9 +28,11 @@ export const MODELS: Record<ModelId, ArchiveModel> = {
     url: BASE + 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
     archive: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
     dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
-    // upstream replaced this asset on 2026-11-07 (same files, new pack) – size + sha256 from GitHub's digest
-    size: 487211443,
-    sha256: '1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9',
+    // upstream replaces this asset now and then (2026-11-07, 2026-12-14: same model files, new pack) – size + sha256
+    // from GitHub's digest, checked against a fresh download. When the CI ASR test fails with „incomplete download“,
+    // read the new values with: gh api repos/k2-fsa/sherpa-onnx/releases/tags/asr-models -q '.assets[]|select(.name=="<archive>")|{size,digest}'
+    size: 488251891,
+    sha256: 'a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1',
     kind: 'transducer',
     files: { encoder: 'encoder.int8.onnx', decoder: 'decoder.int8.onnx', joiner: 'joiner.int8.onnx', tokens: 'tokens.txt' },
     languages: '25 European languages incl. German + English (automatic)',

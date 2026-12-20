@@ -1,5 +1,5 @@
 // Updates from GitHub Releases (electron-updater). Source configured once in release.config.json.
-import { app } from 'electron';
+import { app, session } from 'electron';
 import { RELEASE } from './config';
 import { log } from './log';
 
@@ -26,9 +26,24 @@ export function initUpdater(onDownloaded: () => void) {
   }
 }
 
+let direct = false;
+const proxyError = (e: unknown) => /ERR_PROXY_CONNECTION_FAILED|ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CERTIFICATE_INVALID|ERR_MANDATORY_PROXY_CONFIGURATION_FAILED/.test(String((e as Error)?.message ?? e));
+
 export async function checkForUpdates(): Promise<void> {
   if (!updater) return;
-  try { await updater.checkForUpdates(); } catch (e) { log('update check failed', e); }
+  try { await updater.checkForUpdates(); } catch (e) {
+    log('update check failed', e);
+    // Windows has a proxy set that does not answer (old VPN/filter tool, school/work setting): try once without it.
+    // electron-updater uses its own session („electron-updater“), so this changes nothing else in Flow.
+    if (!direct && proxyError(e)) {
+      direct = true;
+      try {
+        await session.fromPartition('electron-updater', { cache: false }).setProxy({ mode: 'direct' });
+        log('update: proxy unreachable – retrying without proxy');
+        await updater.checkForUpdates();
+      } catch (e2) { log('update check failed', e2); }
+    }
+  }
 }
 
 export function scheduleUpdates(enabled: () => boolean) {

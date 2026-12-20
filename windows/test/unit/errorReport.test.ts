@@ -45,6 +45,30 @@ describe('error report – content', () => {
     expect(c.find((x) => x.key === 'level')!.detail).toMatch(/1 von 2/);
   });
 
+  it('daily starts over many days are no restart series, a crash loop is', () => {
+    const daily = Array.from({ length: 20 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}T11:42:45.982Z Flow 0.6.0 starting (win32-x64, electron 44.4.5)`);
+    const ok = analyze(daily, ctx()).find((x) => x.key === 'restarts')!;
+    expect(ok.ok).toBe(true);
+    expect(ok.detail).toMatch(/20 Start\(s\).*höchstens 1/);
+    const loop = [0, 1, 2, 3].map((m) => `2026-12-20T14:5${m}:00.000Z Flow 0.6.0 starting (win32-x64, electron 44.4.5)`);
+    const bad = analyze([...daily, ...loop], ctx()).find((x) => x.key === 'restarts')!;
+    expect(bad.ok).toBe(false);
+    expect(bad.detail).toMatch(/4 Starts innerhalb von 10 Minuten/);
+  });
+
+  it('update check: proxy failure is flagged, a later success clears it', () => {
+    const fail = [
+      '2026-12-20T14:56:04.932Z update Checking for update',
+      '2026-12-20T14:56:05.953Z update error Error: Error: net::ERR_PROXY_CONNECTION_FAILED',
+      '2026-12-20T14:56:05.953Z update check failed net::ERR_PROXY_CONNECTION_FAILED',
+    ];
+    const u = analyze(fail, ctx()).find((x) => x.key === 'update')!;
+    expect(u.ok).toBe(false);
+    expect(u.detail).toMatch(/Proxy/);
+    const fixed = [...fail, '2026-12-20T14:56:07.000Z update Update for version 0.6.2 is not available (latest version: 0.6.2, downgrade is disallowed).'];
+    expect(analyze(fixed, ctx()).find((x) => x.key === 'update')!.ok).toBe(true);
+  });
+
   it('hotkey hint does not count once the user switched the key', () => {
     const c = analyze([...OK_LOG, `${T} hotkey hint shown (copilot key)`], ctx({ hotkey: 'CtrlWin' }));
     expect(c.find((x) => x.key === 'hotkey')!.ok).toBe(true);

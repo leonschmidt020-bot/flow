@@ -91,6 +91,8 @@ export function analyze(lines: string[], c: ReportContext): Check[] {
   const insert = has(/dictation failed|insert failed|paste failed/);
   const natives = has(/Cannot find module|was compiled against|\.node\b.*(error|failed)|koffi.*(error|failed)|uiohook.*(error|failed)/i);
   const starts = has(/Flow \d+\.\d+\.\d+ starting/);
+  const burst = startBurst(starts);
+  const upd = updateState(lines);
   const empty = d.filter((x) => x.words === 0);
   const outdated = !!c.latestVersion && newer(c.latestVersion, c.version);
   return [
@@ -103,12 +105,41 @@ export function analyze(lines: string[], c: ReportContext): Check[] {
       detail: `${c.modelStatus}${c.modelError ? ` (${c.modelError})` : ''}${asrErr.length ? `, ${asrErr.length}× asr error` : ''}` },
     { key: 'mic', label: 'Mikrofon', ok: !micErr.length, detail: denied.length ? 'kein Zugriff (Windows-Datenschutz → Mikrofon)' : micErr.length ? `${micErr.length}× Mikrofon-Fehler` : 'ok' },
     { key: 'level', label: 'Mikrofon-Pegel', ok: !quiet.length && !empty.length,
-      detail: quiet.length ? `${quiet.length} von ${d.length} Diktaten sehr leise (rms < −45 dBFS oder Verstärkung > ×8)` : empty.length ? `${empty.length} Diktat(e) ohne Wörter` : d.length ? `ok (${d.length} Diktate)` : 'noch kein Diktat' },
+      detail: quiet.length ? `${quiet.length} von ${d.length} Diktaten sehr leise (rms < −45 dBFS oder Verstärkung > ×8) – Windows: Einstellungen → System → Sound → Mikrofon → Eingangslautstärke hoch; bei Realtek zusätzlich Systemsteuerung Sound → Aufnahme → Eigenschaften → Pegel → Mikrofonverstärkung` : empty.length ? `${empty.length} Diktat(e) ohne Wörter` : d.length ? `ok (${d.length} Diktate)` : 'noch kein Diktat' },
     { key: 'insert', label: 'Text eingefügt', ok: !insert.length, detail: insert.length ? `${insert.length}× Diktat/Einfügen gescheitert` : 'ok' },
     { key: 'instances', label: 'Nur eine Flow-Instanz', ok: !c.secondInstance, detail: c.secondInstance ? 'zweiter Start erkannt' : 'ok' },
     { key: 'natives', label: 'Programmteile (.node) geladen', ok: !natives.length, detail: natives.length ? `${natives.length} Ladefehler` : 'ok' },
-    { key: 'restarts', label: 'Stabil (keine Neustart-Serie)', ok: starts.length <= 5, detail: `${starts.length} Start(s) im Log-Ausschnitt` },
+    { key: 'update', label: 'Update-Prüfung', ok: upd !== 'failed' && upd !== 'proxy',
+      detail: upd === 'proxy' ? 'gescheitert: Proxy nicht erreichbar (Windows-Proxy/VPN prüfen)' : upd === 'failed' ? 'zuletzt gescheitert' : upd === 'ok' ? 'ok' : 'noch nicht geprüft' },
+    { key: 'restarts', label: 'Stabil (keine Neustart-Serie)', ok: burst < RESTART_BURST,
+      detail: burst >= RESTART_BURST ? `${burst} Starts innerhalb von 10 Minuten` : `ok (${starts.length} Start(s) im Log, höchstens ${burst} in 10 Minuten)` },
   ];
+}
+
+/** this many Flow starts within RESTART_WINDOW_MS = a restart series (crash loop); normal daily starts are fine */
+export const RESTART_BURST = 4;
+const RESTART_WINDOW_MS = 10 * 60_000;
+
+/** most starts inside any 10-minute window (lines without a timestamp count as one window) */
+function startBurst(starts: string[]): number {
+  const ts = starts.map((l) => Date.parse(l.slice(0, 24))).filter(Number.isFinite).sort((a, b) => a - b);
+  if (ts.length < starts.length) return starts.length;
+  let best = 0;
+  for (let i = 0, j = 0; i < ts.length; i++) {
+    while (ts[i]! - ts[j]! > RESTART_WINDOW_MS) j++;
+    best = Math.max(best, i - j + 1);
+  }
+  return best;
+}
+
+/** outcome of the newest update check */
+function updateState(lines: string[]): 'ok' | 'failed' | 'proxy' | 'unknown' {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!;
+    if (/\bupdate (check failed|error)\b/.test(l)) return /ERR_PROXY|ERR_TUNNEL/.test(l) ? 'proxy' : 'failed';
+    if (/\bupdate (Update for version|Update available|Found version|update-available|Checking for update ok)/i.test(l)) return 'ok';
+  }
+  return 'unknown';
 }
 
 /** Markdown report – first line is REPORT_HEADER (the Mac recognises it by that) */

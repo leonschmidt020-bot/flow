@@ -23,7 +23,8 @@ import { HotkeyService } from './hotkeyService';
 import { Dictation } from './dictation';
 import { electronClipboard, memoryClipboard } from './clipboardPort';
 import type { KeySender, InsertPhase } from './insert/inserter';
-import { initUpdater, checkForUpdates, scheduleUpdates, latestVersion } from './updater';
+import { autoInstall, checkForUpdates, initUpdater, installUpdate, latestVersion, readyVersion, scheduleUpdates } from './updater';
+import { loopbackFeed } from './updatePolicy';
 import { ErrorReporter, reporterStateFile } from './errorReporter';
 import { initClipVault } from '../clipvault/main';
 import type { ClipVaultHandle, FlowClipboardWrite } from '../clipvault/contract';
@@ -320,6 +321,8 @@ async function main() {
   };
 
   // ── tray ──
+  let restartAfterUpdate = false;
+  const installAndRestart = () => { restartAfterUpdate = true; app.quit(); };
   openClipVault = () => { if (cv) cv.openPanel(); else openHub('clipvault'); };
   const tray = new FlowTray({
     openHub: () => openHub(),
@@ -336,6 +339,8 @@ async function main() {
       pushState();
     },
     checkUpdates: () => void checkForUpdates(),
+    updateReady: () => readyVersion(),
+    installUpdate: () => installAndRestart(),
     sendReport: () => void sendReportNow(),
     quit: () => app.quit(),
   });
@@ -523,8 +528,25 @@ async function main() {
   });
 
   // ── updates ──
-  initUpdater(() => pill.toast(t(settings.locale, 'toastUpdate'), 'success', 4000));
+  // --update-feed=http://127.0.0.1:…/ : device test in CI (this PC only); --update-test=quit ends Flow once the update is there
+  const testFeed = loopbackFeed(flagValue('update-feed'));
+  initUpdater(() => {
+    pill.toast(t(settings.locale, 'toastUpdate'), 'success', 4000);
+    tray.update(settings.locale, settings.hotkey, paused);
+    if (testFeed && flagValue('update-test') === 'quit') setTimeout(() => app.quit(), 1000);
+  }, testFeed);
   scheduleUpdates(() => settings.autoUpdate);
+  let used = false;
+  dictation.on('state', (s) => { if (s !== 'idle') used = true; });
+  autoInstall({
+    enabled: () => settings.autoUpdate && !(testFeed && flagValue('update-test') === 'quit'),
+    used: () => used,
+    busy: () => paused || dictation.state !== 'idle' || !['ready', 'missing', 'error'].includes(asr.state.status)
+      || !!meeting?.controller.isRecording || !!meeting?.controller.store.meetings.some((m) => m.status === 'processing'),
+    hubOpen: () => !!hub && !hub.isDestroyed() && hub.isVisible() && !hub.isMinimized(),
+    install: installAndRestart,
+  });
+  if (flag('updated')) pill.toast(t(settings.locale, 'toastUpdated', { v: VERSION }), 'success', 4000);
 
   // ── lifecycle ──
   app.on('second-instance', () => { log('second instance started'); reporter.noteSecondInstance(); openHub(); });
@@ -550,11 +572,12 @@ async function main() {
       tray.destroy();
       pill.destroy();
       mic.destroy();
+      try { installUpdate(restartAfterUpdate); } catch (err) { log('update install failed', err); }
       hardExit(0);
     })();
   });
 
-  const showHub = flag('dev') || firstRun || (!flag('hidden') && !flag('smoke'));
+  const showHub = flag('dev') || firstRun || (!flag('hidden') && !flag('updated') && !flag('smoke'));
   if (showHub) openHub();
 
   if (flag('smoke')) await smoke(flagValue('smoke') ?? '', { asr, dictation, history, getHub: () => hub, openHub, meeting });

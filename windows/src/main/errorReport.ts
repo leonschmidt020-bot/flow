@@ -93,6 +93,7 @@ export function analyze(lines: string[], c: ReportContext): Check[] {
   const starts = has(/Flow \d+\.\d+\.\d+ starting/);
   const burst = startBurst(starts);
   const upd = updateState(lines);
+  const noInstall = has(/update install failed/).slice(-1)[0];
   const empty = d.filter((x) => x.words === 0);
   const outdated = !!c.latestVersion && newer(c.latestVersion, c.version);
   return [
@@ -109,8 +110,8 @@ export function analyze(lines: string[], c: ReportContext): Check[] {
     { key: 'insert', label: 'Text eingefügt', ok: !insert.length, detail: insert.length ? `${insert.length}× Diktat/Einfügen gescheitert` : 'ok' },
     { key: 'instances', label: 'Nur eine Flow-Instanz', ok: !c.secondInstance, detail: c.secondInstance ? 'zweiter Start erkannt' : 'ok' },
     { key: 'natives', label: 'Programmteile (.node) geladen', ok: !natives.length, detail: natives.length ? `${natives.length} Ladefehler` : 'ok' },
-    { key: 'update', label: 'Update-Prüfung', ok: upd !== 'failed' && upd !== 'proxy',
-      detail: upd === 'proxy' ? 'gescheitert: Proxy nicht erreichbar (Windows-Proxy/VPN prüfen)' : upd === 'failed' ? 'zuletzt gescheitert' : upd === 'ok' ? 'ok' : 'noch nicht geprüft' },
+    { key: 'update', label: 'Update-Prüfung', ok: upd !== 'failed' && upd !== 'proxy' && !(noInstall && outdated),
+      detail: noInstall && outdated ? 'geladen, aber die Installation hat nicht geklappt' : upd === 'proxy' ? 'gescheitert: Proxy nicht erreichbar (Windows-Proxy/VPN prüfen)' : upd === 'failed' ? 'zuletzt gescheitert' : upd === 'ok' ? 'ok' : 'noch nicht geprüft' },
     { key: 'restarts', label: 'Stabil (keine Neustart-Serie)', ok: burst < RESTART_BURST,
       detail: burst >= RESTART_BURST ? `${burst} Starts innerhalb von 10 Minuten` : `ok (${starts.length} Start(s) im Log, höchstens ${burst} in 10 Minuten)` },
   ];

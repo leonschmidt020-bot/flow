@@ -171,3 +171,12 @@ describe('error report – throttling', () => {
       expect(isErrorLine(l), l).toBe(false);
   });
 });
+
+describe('error report – update that does not install', () => {
+  it('names a failed installation only while the version is still old', () => {
+    const lines = [...OK_LOG, `${T} update install failed: still 0.4.1 after trying 0.4.2`, `${T} update Found version 0.4.2 (url: x)`];
+    const up = (latestVersion: string) => analyze(lines, ctx({ latestVersion })).find((c) => c.key === 'update')!;
+    expect(up('0.4.2')).toMatchObject({ ok: false, detail: 'geladen, aber die Installation hat nicht geklappt' });
+    expect(up('0.4.1').ok).toBe(true);
+  });
+});

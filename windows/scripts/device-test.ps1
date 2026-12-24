@@ -183,8 +183,42 @@ Test-Dictation 'Alt Gr, ohne ClipVault' {
   [void][K]::Key(0xA2, 0x21D, $false, $true); [void][K]::Key(0xA5, 0x38, $true, $true)
 }
 
+# ── 3c. Update: laden UND installieren (bis 0.6.3 wurde bei jedem Start geladen, aber nie installiert) ──
+# Lokaler Update-Server auf diesem PC bietet denselben Installer als Version 99.0.0 an. Markerdatei im Programmordner:
+# Der Installer räumt den Ordner leer, also ist sie genau dann weg, wenn wirklich neu installiert wurde.
+Stop-Flow
+$feed = Join-Path $env:RUNNER_TEMP 'flow-feed'; New-Item -ItemType Directory -Force $feed | Out-Null
+Copy-Item $Installer (Join-Path $feed 'Flow-Setup-99.0.0.exe')
+$bytes = [IO.File]::ReadAllBytes((Join-Path $feed 'Flow-Setup-99.0.0.exe'))
+$sha = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($bytes))
+"version: 99.0.0`nfiles:`n  - url: Flow-Setup-99.0.0.exe`n    sha512: $sha`n    size: $($bytes.Length)`npath: Flow-Setup-99.0.0.exe`nsha512: $sha`nreleaseDate: '2026-01-01T00:00:00.000Z'" | Set-Content (Join-Path $feed 'latest.yml') -Encoding utf8
+$srv = Start-Process python -ArgumentList @('-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $feed) -PassThru -WindowStyle Hidden
+$marker = Join-Path (Split-Path $exe) 'update-marker.txt'
+
+function Test-Update([string]$name, [string[]]$extra, [bool]$restart) {
+  Get-Process Flow -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+  Set-Content $marker 'alt'
+  $p = Start-Process -FilePath $exe -PassThru -ArgumentList (@('--hidden', '--update-feed=http://127.0.0.1:8765/') + $extra)
+  Step "[$name] warte auf Download + Installation …"
+  $deadline = (Get-Date).AddSeconds(240)
+  while ((Get-Date) -lt $deadline -and ((Test-Path $marker) -or -not $p.HasExited -or (Get-Process 'Flow-Setup*' -ErrorAction SilentlyContinue))) { Start-Sleep 1 }
+  if (-not $p.HasExited) { Fail "[$name] Flow hat das Update nicht installiert (läuft noch)" }
+  if (Test-Path $marker) { Fail "[$name] Flow ist beendet, aber es wurde nichts installiert" }
+  if (-not (Test-Path $exe)) { Fail "[$name] Flow.exe fehlt nach dem Update" }
+  Ok "[$name] Update installiert"
+  $new = $null; $deadline = (Get-Date).AddSeconds($(if ($restart) { 60 } else { 12 }))
+  while ((Get-Date) -lt $deadline -and -not $new) { Start-Sleep 1; $new = Get-CimInstance Win32_Process -Filter "Name='Flow.exe'" | Where-Object { $_.CommandLine -match '--updated' } | Select-Object -First 1 }
+  if ($restart -and -not $new) { Fail "[$name] Flow startet nach dem Update nicht wieder" }
+  if (-not $restart -and (Get-Process Flow -ErrorAction SilentlyContinue)) { Fail "[$name] Flow läuft wieder, obwohl es beendet wurde" }
+  if ($restart) { Start-Sleep 5; if (-not (Get-Process Flow -ErrorAction SilentlyContinue)) { Fail "[$name] Flow stürzt nach dem Update ab" }; Ok "[$name] Flow läuft danach wieder" } else { Ok "[$name] Flow bleibt beendet" }
+}
+Test-Update 'Update von selbst nach dem Start' @() $true
+Test-Update 'Update beim Beenden' @('--update-test=quit') $false
+Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+
 # ── 4. Aufräumen + Deinstallation ──
 Stop-Flow
+Get-Process Flow -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $un = Join-Path $env:LOCALAPPDATA 'Programs\Flow\Uninstall Flow.exe'
 if (Test-Path $un) { $u = Start-Process -FilePath $un -ArgumentList '/S' -Wait -PassThru; Start-Sleep 3; if (Test-Path $exe) { Fail 'Deinstallation lässt Flow.exe zurück' }; Ok 'Deinstallation sauber' }
 Write-Host '✓ GERÄTE-TEST BESTANDEN'

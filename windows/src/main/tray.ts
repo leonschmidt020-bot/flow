@@ -6,6 +6,8 @@ export interface TrayActions {
   openHub(): void; openClipVault(): void; clipVaultOn(): boolean; togglePause(): void; checkUpdates(): void; quit(): void;
   /** pill: always visible on/off, back to the bottom centre */
   pillVisible?(): boolean; togglePill?(): void; resetPill?(): void;
+  /** downloaded update: version, install + restart */
+  updateReady?(): string | null; installUpdate?(): void;
   /** „Fehlerbericht jetzt senden“ */
   sendReport?(): void;
 }
@@ -40,7 +42,9 @@ export class FlowTray {
         { label: t(locale, 'pillShow'), type: 'checkbox' as const, checked: this.a.pillVisible?.() ?? true, click: () => this.a.togglePill?.() },
         { label: t(locale, 'pillPosReset'), click: () => this.a.resetPill?.() },
       ] : []),
-      { label: t(locale, 'checkUpdates'), click: () => this.a.checkUpdates() },
+      this.a.updateReady?.()
+        ? { label: t(locale, 'trayInstallUpdate', { v: this.a.updateReady()! }), click: () => this.a.installUpdate?.() }
+        : { label: t(locale, 'checkUpdates'), click: () => this.a.checkUpdates() },
       ...(this.a.sendReport ? [{ label: t(locale, 'reportSendNow'), click: () => this.a.sendReport?.() }] : []),
       { type: 'separator' },
       { label: t(locale, 'trayQuit'), click: () => this.a.quit() },
